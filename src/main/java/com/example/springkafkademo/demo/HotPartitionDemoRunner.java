@@ -2,6 +2,10 @@ package com.example.springkafkademo.demo;
 
 import com.example.springkafkademo.monitoring.PartitionMetricsCollector;
 import com.example.springkafkademo.producer.*;
+import com.example.springkafkademo.queueing.HotPartitionAnalysis;
+import com.example.springkafkademo.queueing.QueueingAnalyzer;
+import com.example.springkafkademo.queueing.QueueingMetrics;
+import com.example.springkafkademo.queueing.QueueingTheoryModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
@@ -32,6 +36,9 @@ public class HotPartitionDemoRunner implements CommandLineRunner {
 
     @Autowired
     private PartitionMetricsCollector metricsCollector;
+
+    @Autowired
+    private QueueingAnalyzer queueingAnalyzer;
 
     @Value("${demo.message-count}")
     private int messageCount;
@@ -69,9 +76,15 @@ public class HotPartitionDemoRunner implements CommandLineRunner {
                     showMetricsAnalysis();
                     break;
                 case "7":
-                    resetDemoEnvironment();
+                    showQueueingTheoryAnalysis();
                     break;
                 case "8":
+                    compareSolutionsWithQueueingTheory();
+                    break;
+                case "9":
+                    resetDemoEnvironment();
+                    break;
+                case "h", "help":
                     printHelpInfo();
                     break;
                 case "q", "quit", "exit":
@@ -107,8 +120,10 @@ public class HotPartitionDemoRunner implements CommandLineRunner {
         System.out.println("4. Application-Level Key Splitting");
         System.out.println("5. Run All Demos & Compare Results");
         System.out.println("6. Show Metrics Analysis");
-        System.out.println("7. Reset Demo Environment");
-        System.out.println("8. Help & Information");
+        System.out.println("7. Queueing Theory Analysis");
+        System.out.println("8. Compare Solutions with Queueing Theory");
+        System.out.println("9. Reset Demo Environment");
+        System.out.println("H. Help & Information");
         System.out.println("Q. Quit");
         System.out.print("\nSelect an option: ");
     }
@@ -359,6 +374,136 @@ public class HotPartitionDemoRunner implements CommandLineRunner {
             metricsCollector.createTopicsIfNotExist(topics);
         } catch (Exception e) {
             System.err.println("Failed to create topics: " + e.getMessage());
+        }
+    }
+
+    private void showQueueingTheoryAnalysis() {
+        System.out.println("\n🧮 Queueing Theory Analysis");
+        System.out.println("Select a topic to analyze:");
+        System.out.println("1. Baseline (hot-partition-demo)");
+        System.out.println("2. Composite Key (hot-partition-demo-composite)");
+        System.out.println("3. Custom Partitioner (hot-partition-demo-custom)");
+        System.out.println("4. Key Splitting (hot-partition-demo-split)");
+        System.out.println("5. All Topics");
+
+        System.out.print("Select option: ");
+        String choice = scanner.nextLine().trim();
+
+        String topicToAnalyze = null;
+        boolean analyzeAll = false;
+
+        switch (choice) {
+            case "1":
+                topicToAnalyze = "hot-partition-demo";
+                break;
+            case "2":
+                topicToAnalyze = "hot-partition-demo-composite";
+                break;
+            case "3":
+                topicToAnalyze = "hot-partition-demo-custom";
+                break;
+            case "4":
+                topicToAnalyze = "hot-partition-demo-split";
+                break;
+            case "5":
+                analyzeAll = true;
+                break;
+            default:
+                System.out.println("Invalid option");
+                return;
+        }
+
+        long observationWindow = 60000; // 1 minute window
+
+        if (analyzeAll) {
+            String[] topics = {
+                "hot-partition-demo",
+                "hot-partition-demo-composite",
+                "hot-partition-demo-custom",
+                "hot-partition-demo-split"
+            };
+
+            for (String topic : topics) {
+                QueueingAnalyzer.QueueingAnalysisResult result =
+                    queueingAnalyzer.analyzeTopicPerformance(topic, observationWindow);
+                if (!result.partitionAnalyses.isEmpty()) {
+                    result.printAnalysis();
+                }
+            }
+        } else {
+            QueueingAnalyzer.QueueingAnalysisResult result =
+                queueingAnalyzer.analyzeTopicPerformance(topicToAnalyze, observationWindow);
+            result.printAnalysis();
+
+            // Show theoretical comparison for hot partition problem
+            if ("hot-partition-demo".equals(topicToAnalyze)) {
+                showHotPartitionTheoryComparison();
+            }
+        }
+
+        promptForContinue();
+    }
+
+    private void compareSolutionsWithQueueingTheory() {
+        System.out.println("\n📊 Comparing Solutions with Queueing Theory");
+
+        Map<String, String> topicToSolution = new HashMap<>();
+        topicToSolution.put("hot-partition-demo", "Baseline (Problem)");
+        topicToSolution.put("hot-partition-demo-composite", "Composite Key");
+        topicToSolution.put("hot-partition-demo-custom", "Custom Partitioner");
+        topicToSolution.put("hot-partition-demo-split", "Key Splitting");
+
+        long observationWindow = 60000; // 1 minute
+
+        QueueingAnalyzer.SolutionComparison comparison =
+            queueingAnalyzer.compareSolutions(topicToSolution, observationWindow);
+
+        comparison.printComparison();
+
+        promptForContinue();
+    }
+
+    private void showHotPartitionTheoryComparison() {
+        System.out.println("\n🔬 Theoretical Hot Partition Analysis");
+
+        try {
+            // Simulate normal vs hot partition loads
+            double normalRate = 200.0;  // messages/second for normal partition
+            double hotRate = 800.0;     // messages/second for hot partition
+            double consumerThroughput = 1000.0; // messages/second
+
+            HotPartitionAnalysis analysis = QueueingTheoryModel.analyzeHotPartition(
+                normalRate, hotRate, consumerThroughput, "kafka");
+
+            analysis.printAnalysis();
+
+            // Show impact of different load levels
+            System.out.println("\n📈 Impact of Increasing Hot Partition Load:");
+            System.out.printf("%-15s %-15s %-15s %-15s%n", "Load (msg/s)", "Utilization", "Latency (ms)", "Queue Length");
+            System.out.println("-".repeat(60));
+
+            double[] loadLevels = {200, 400, 600, 800, 900, 950};
+            for (double load : loadLevels) {
+                try {
+                    QueueingMetrics metrics = QueueingTheoryModel.KafkaPartitionQueue
+                        .calculate(load, consumerThroughput, 100, 500);
+                    System.out.printf("%-15.0f %-15.1f%% %-15.0f %-15.1f%n",
+                                    load, metrics.utilization * 100,
+                                    metrics.avgResponseTime * 1000, metrics.avgQueueLength);
+                } catch (IllegalArgumentException e) {
+                    System.out.printf("%-15.0f %-45s%n", load, "SYSTEM OVERLOADED");
+                    break;
+                }
+            }
+
+            // Calculate optimal number of consumers
+            System.out.println("\n💡 Consumer Scaling Recommendations:");
+            int optimalConsumers = QueueingTheoryModel.calculateOptimalConsumers(hotRate, 500, 0.8);
+            System.out.println("For hot partition load of " + hotRate + " msg/s:");
+            System.out.println("Recommended consumers: " + optimalConsumers + " (target utilization: 80%)");
+
+        } catch (Exception e) {
+            System.err.println("Error in theoretical analysis: " + e.getMessage());
         }
     }
 
